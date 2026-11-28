@@ -6,6 +6,7 @@ import {
   HttpStatus,
   Logger,
 } from '@nestjs/common';
+import { STATUS_CODES } from 'node:http';
 import type { Request, Response } from 'express';
 import { pathWithoutQuery } from '../http/request-path.js';
 
@@ -69,10 +70,11 @@ function describeHttpException(exception: HttpException): {
   message: string | string[];
 } {
   const payload = exception.getResponse();
-  // "NotFoundException" -> "Not Found"
-  const fallbackError = exception.name
-    .replace(/Exception$/, '')
-    .replace(/([a-z])([A-Z])/g, '$1 $2');
+  // Nombre estándar del código HTTP (429 -> "Too Many Requests"). Antes se derivaba del
+  // nombre de la clase y ThrottlerException producía "Throttler" (hallado en la Sesión 27).
+  const fallbackError =
+    STATUS_CODES[exception.getStatus()] ??
+    exception.name.replace(/Exception$/, '').replace(/([a-z])([A-Z])/g, '$1 $2');
 
   if (typeof payload === 'string') {
     return { error: fallbackError, message: payload };

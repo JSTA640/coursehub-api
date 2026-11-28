@@ -1,11 +1,14 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { IsEmail, IsString, MaxLength, MinLength } from 'class-validator';
 
 export class LoginDto {
   @Transform(({ value }) => (typeof value === 'string' ? value.trim().toLowerCase() : value))
+  @ApiProperty({ format: 'email', example: 'teacher@example.edu', description: 'Se normaliza a minúsculas y sin espacios' })
   @IsEmail()
   email: string;
 
+  @ApiProperty({ minLength: 8, maxLength: 72, example: 'practice-password-2026', format: 'password' })
   @IsString()
   @MinLength(8)
   @MaxLength(72)

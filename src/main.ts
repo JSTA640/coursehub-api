@@ -5,6 +5,7 @@ import { AppModule } from './app.module.js';
 import { buildCorsOptions, parseCorsOrigins } from './config/cors.config.js';
 import type { AppLogLevel } from './config/env.validation.js';
 import { resolveLogLevels } from './config/logger.config.js';
+import { isSwaggerEnabled, setupSwagger } from './config/swagger.config.js';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
@@ -12,6 +13,10 @@ async function bootstrap() {
   app.useLogger(resolveLogLevels(config.getOrThrow<AppLogLevel>('LOG_LEVEL')));
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
   app.enableCors(buildCorsOptions(parseCorsOrigins(config.getOrThrow<string>('CORS_ORIGINS'))));
+  // Sesión 27: documentación OpenAPI en /docs (JSON en /docs-json), nunca en producción.
+  if (isSwaggerEnabled(config.get<string>('NODE_ENV'))) {
+    setupSwagger(app);
+  }
   const port = config.getOrThrow<number>('PORT');
   await app.listen(port);
 }

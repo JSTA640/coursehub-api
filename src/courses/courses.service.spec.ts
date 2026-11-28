@@ -97,11 +97,17 @@ describe('CoursesService', () => {
       expect(repository.findOneBy).toHaveBeenCalledWith({ id: 999 });
     });
 
-    it('removes an existing course and returns it', async () => {
-      repository.findOneBy.mockResolvedValue(course);
+    it('removes an existing course and returns it with its id', async () => {
+      // Copia: el caso muta la entidad igual que TypeORM, sin afectar a los demás casos.
+      const stored = { ...course };
+      repository.findOneBy.mockResolvedValue(stored);
+      // TypeORM real deja el id en undefined tras remove(); se simula para fijar el contrato.
+      repository.remove.mockImplementation(async (entity) => {
+        (entity as { id?: number }).id = undefined;
+      });
 
-      await expect(service.remove(7)).resolves.toBe(course);
-      expect(repository.remove).toHaveBeenCalledWith(course);
+      await expect(service.remove(7)).resolves.toEqual(course);
+      expect(repository.remove).toHaveBeenCalledWith(stored);
     });
 
     it('does not try to remove a course that does not exist', async () => {

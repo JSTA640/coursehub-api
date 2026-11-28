@@ -57,7 +57,9 @@ export class CoursesService {
       }
       throw error;
     }
-    return course;
+    // TypeORM borra el id del objeto tras remove(); se restaura para que la respuesta
+    // coincida con CourseResponseDto (diferencia hallada al comparar con OpenAPI, Sesión 27).
+    return { ...course, id };
   }
 }
 
