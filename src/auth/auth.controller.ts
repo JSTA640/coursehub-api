@@ -25,11 +25,12 @@ import { LoginDto } from './dto/login.dto.js';
 import { RegisterDto } from './dto/register.dto.js';
 import { JwtAuthGuard } from './jwt-auth.guard.js';
 import type { AuthenticatedUser } from './types/jwt-payload.type.js';
+import { API_VERSION } from '../config/versioning.config.js';
 
 type AuthenticatedRequest = Request & { user: AuthenticatedUser };
 
 @ApiTags('auth')
-@Controller('auth')
+@Controller({ path: 'auth', version: API_VERSION })
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
@@ -41,9 +42,9 @@ export class AuthController {
     400,
     'Correo inválido o contraseña fuera de 8–72 caracteres',
     ['email must be an email', 'password must be longer than or equal to 8 characters'],
-    '/auth/register',
+    '/v1/auth/register',
   )
-  @ApiErrorResponse(409, 'El correo ya está registrado', 'Email already registered', '/auth/register')
+  @ApiErrorResponse(409, 'El correo ya está registrado', 'Email already registered', '/v1/auth/register')
   register(@Body() dto: RegisterDto) {
     return this.authService.register(dto);
   }
@@ -54,14 +55,14 @@ export class AuthController {
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @ApiOperation({ summary: 'Iniciar sesión y obtener el token Bearer' })
   @ApiOkResponse({ type: LoginResponseDto })
-  @ApiErrorResponse(400, 'El cuerpo no cumple LoginDto', ['email must be an email'], '/auth/login')
+  @ApiErrorResponse(400, 'El cuerpo no cumple LoginDto', ['email must be an email'], '/v1/auth/login')
   @ApiErrorResponse(
     401,
     'Credenciales inválidas (mismo mensaje si el correo no existe)',
     'Invalid credentials',
-    '/auth/login',
+    '/v1/auth/login',
   )
-  @ApiErrorResponse(429, 'Más de 5 intentos por minuto', 'Too many requests, please try again later', '/auth/login')
+  @ApiErrorResponse(429, 'Más de 5 intentos por minuto', 'Too many requests, please try again later', '/v1/auth/login')
   login(@Body() dto: LoginDto) {
     return this.authService.login(dto);
   }
@@ -71,7 +72,7 @@ export class AuthController {
   @ApiBearerAuth(BEARER_AUTH)
   @ApiOperation({ summary: 'Identidad del token actual' })
   @ApiOkResponse({ type: AuthenticatedUserDto })
-  @ApiErrorResponse(401, 'Falta el token Bearer, es inválido o expiró', 'Unauthorized', '/auth/me')
+  @ApiErrorResponse(401, 'Falta el token Bearer, es inválido o expiró', 'Unauthorized', '/v1/auth/me')
   me(@Req() request: AuthenticatedRequest) {
     return request.user;
   }

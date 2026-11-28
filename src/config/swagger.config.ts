@@ -16,13 +16,14 @@ export function buildOpenApiDocument(app: INestApplication): OpenAPIObject {
     .setTitle('CourseHub API')
     .setDescription(
       'API de cursos, estudiantes y matrículas. ' +
-        'Para las rutas con candado: 1) POST /auth/login, 2) copiar accessToken, ' +
+        'Rutas versionadas por URI (/v1/...). ' +
+        'Para las rutas con candado: 1) POST /v1/auth/login, 2) copiar accessToken, ' +
         '3) botón Authorize y pegar solo el token (sin la palabra Bearer). ' +
         'Todos los errores usan la forma ErrorResponseDto.',
     )
     .setVersion('1.0')
     .addBearerAuth(
-      { type: 'http', scheme: 'bearer', bearerFormat: 'JWT', description: 'accessToken de POST /auth/login' },
+      { type: 'http', scheme: 'bearer', bearerFormat: 'JWT', description: 'accessToken de POST /v1/auth/login' },
       BEARER_AUTH,
     )
     .build();

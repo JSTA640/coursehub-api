@@ -4,8 +4,9 @@ import { EnrollmentsService } from './enrollments.service.js';
 import { CreateEnrollmentDto } from './dto/create-Enrollment.dto.js';
 import { ParseIdPipe } from '../common/pipes/parse-id.pipe.js';
 import { EnrollmentsQueryDto } from './dto/enrollments-query.dto.js';
+import { API_VERSION } from '../config/versioning.config.js';
 
-@Controller()
+@Controller({ version: API_VERSION })
 export class EnrollmentsController {
   constructor(private readonly enrollmentsService: EnrollmentsService) {}
 

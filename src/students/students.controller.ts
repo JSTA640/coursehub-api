@@ -3,8 +3,9 @@ import { StudentsService } from './students.service.js';
 import { CreateStudentDto } from './dto/create-student.dto.js';
 import { UpdateStudentDto } from './dto/update-student.dto.js';
 import { FilterStudentDto } from './dto/filter-student.dto.js';
+import { API_VERSION } from '../config/versioning.config.js';
 
-@Controller('students')
+@Controller({ path: 'students', version: API_VERSION })
 export class StudentsController {
   constructor(private readonly studentsService: StudentsService) {}
 

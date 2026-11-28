@@ -100,10 +100,10 @@ describe('OpenAPI vs API real (e2e)', () => {
 
   // Rutas protegidas según el documento: sin token la API real responde 401 documentado.
   it.each<[Method, string, string]>([
-    ['post', '/courses', '/courses'],
-    ['patch', '/courses/{id}', '/courses/1'],
-    ['delete', '/courses/{id}', '/courses/1'],
-    ['get', '/auth/me', '/auth/me'],
+    ['post', '/v1/courses', '/v1/courses'],
+    ['patch', '/v1/courses/{id}', '/v1/courses/1'],
+    ['delete', '/v1/courses/{id}', '/v1/courses/1'],
+    ['get', '/v1/auth/me', '/v1/auth/me'],
   ])('%s %s requires Bearer and answers 401 without it', async (method, path, url) => {
     const op = operation(doc, path, method);
     expect(op.security).toEqual([{ [BEARER_AUTH]: [] }]);
@@ -114,10 +114,10 @@ describe('OpenAPI vs API real (e2e)', () => {
   });
 
   it.each<[Method, string]>([
-    ['get', '/courses'],
-    ['get', '/courses/{id}'],
-    ['post', '/auth/register'],
-    ['post', '/auth/login'],
+    ['get', '/v1/courses'],
+    ['get', '/v1/courses/{id}'],
+    ['post', '/v1/auth/register'],
+    ['post', '/v1/auth/login'],
   ])('%s %s is documented as public', (method, path) => {
     expect(operation(doc, path, method).security).toBeUndefined();
   });
@@ -128,50 +128,50 @@ describe('OpenAPI vs API real (e2e)', () => {
     const student = { Authorization: `Bearer ${await tokenFor(app, UserRole.STUDENT)}` };
 
     const created = await request(server)
-      .post('/courses')
+      .post('/v1/courses')
       .set(admin)
       .send({ title: 'OpenAPI', level: 'beginner' })
       .expect(201);
-    expectMatchesSchema(doc, schemaName(doc, '/courses', 'post', 201), created.body);
+    expectMatchesSchema(doc, schemaName(doc, '/v1/courses', 'post', 201), created.body);
 
     const invalid = await request(server)
-      .post('/courses')
+      .post('/v1/courses')
       .set(admin)
       .send({ title: 'OpenAPI', level: 'expert', createdByUserId: 99 })
       .expect(400);
-    expectMatchesSchema(doc, schemaName(doc, '/courses', 'post', 400), invalid.body);
-    expect(invalid.body.error).toBe(errorExample(doc, '/courses', 'post', 400).error);
+    expectMatchesSchema(doc, schemaName(doc, '/v1/courses', 'post', 400), invalid.body);
+    expect(invalid.body.error).toBe(errorExample(doc, '/v1/courses', 'post', 400).error);
 
     const forbidden = await request(server)
-      .post('/courses')
+      .post('/v1/courses')
       .set(student)
       .send({ title: 'OpenAPI', level: 'beginner' })
       .expect(403);
-    expectMatchesSchema(doc, schemaName(doc, '/courses', 'post', 403), forbidden.body);
-    expectSameError(doc, '/courses', 'post', forbidden.body);
+    expectMatchesSchema(doc, schemaName(doc, '/v1/courses', 'post', 403), forbidden.body);
+    expectSameError(doc, '/v1/courses', 'post', forbidden.body);
 
-    const page = await request(server).get('/courses?level=beginner').expect(200);
-    expectMatchesSchema(doc, schemaName(doc, '/courses', 'get', 200), page.body);
+    const page = await request(server).get('/v1/courses?level=beginner').expect(200);
+    expectMatchesSchema(doc, schemaName(doc, '/v1/courses', 'get', 200), page.body);
     expectMatchesSchema(doc, 'CourseResponseDto', page.body.items[0]);
     expectMatchesSchema(doc, 'PageMetaDto', page.body.meta);
 
-    const missing = await request(server).get('/courses/999').expect(404);
-    expectMatchesSchema(doc, schemaName(doc, '/courses/{id}', 'get', 404), missing.body);
-    expectSameError(doc, '/courses/{id}', 'get', missing.body);
+    const missing = await request(server).get('/v1/courses/999').expect(404);
+    expectMatchesSchema(doc, schemaName(doc, '/v1/courses/{id}', 'get', 404), missing.body);
+    expectSameError(doc, '/v1/courses/{id}', 'get', missing.body);
 
-    const badId = await request(server).get('/courses/abc').expect(400);
-    expectSameError(doc, '/courses/{id}', 'get', badId.body);
+    const badId = await request(server).get('/v1/courses/abc').expect(400);
+    expectSameError(doc, '/v1/courses/{id}', 'get', badId.body);
 
     const updated = await request(server)
-      .patch(`/courses/${created.body.id}`)
+      .patch(`/v1/courses/${created.body.id}`)
       .set(admin)
       .send({ title: 'OpenAPI y seguridad' })
       .expect(200);
-    expectMatchesSchema(doc, schemaName(doc, '/courses/{id}', 'patch', 200), updated.body);
+    expectMatchesSchema(doc, schemaName(doc, '/v1/courses/{id}', 'patch', 200), updated.body);
 
     // Diferencia encontrada en la Sesión 27: antes el cuerpo llegaba sin id.
-    const removed = await request(server).delete(`/courses/${created.body.id}`).set(admin).expect(200);
-    expectMatchesSchema(doc, schemaName(doc, '/courses/{id}', 'delete', 200), removed.body);
+    const removed = await request(server).delete(`/v1/courses/${created.body.id}`).set(admin).expect(200);
+    expectMatchesSchema(doc, schemaName(doc, '/v1/courses/{id}', 'delete', 200), removed.body);
     expect(removed.body.id).toBe(created.body.id);
   });
 
@@ -179,27 +179,27 @@ describe('OpenAPI vs API real (e2e)', () => {
     const server = app.getHttpServer();
     const credentials = { email: 'docs@example.edu', password: 'practice-password-2026' };
 
-    const registered = await request(server).post('/auth/register').send(credentials).expect(201);
-    expectMatchesSchema(doc, schemaName(doc, '/auth/register', 'post', 201), registered.body);
+    const registered = await request(server).post('/v1/auth/register').send(credentials).expect(201);
+    expectMatchesSchema(doc, schemaName(doc, '/v1/auth/register', 'post', 201), registered.body);
 
-    const duplicate = await request(server).post('/auth/register').send(credentials).expect(409);
-    expectSameError(doc, '/auth/register', 'post', duplicate.body);
+    const duplicate = await request(server).post('/v1/auth/register').send(credentials).expect(409);
+    expectSameError(doc, '/v1/auth/register', 'post', duplicate.body);
 
     const wrong = await request(server)
-      .post('/auth/login')
+      .post('/v1/auth/login')
       .send({ ...credentials, password: 'wrong-password' })
       .expect(401);
-    expectSameError(doc, '/auth/login', 'post', wrong.body);
+    expectSameError(doc, '/v1/auth/login', 'post', wrong.body);
 
-    const login = await request(server).post('/auth/login').send(credentials).expect(200);
-    expectMatchesSchema(doc, schemaName(doc, '/auth/login', 'post', 200), login.body);
+    const login = await request(server).post('/v1/auth/login').send(credentials).expect(200);
+    expectMatchesSchema(doc, schemaName(doc, '/v1/auth/login', 'post', 200), login.body);
     expectMatchesSchema(doc, 'UserResponseDto', login.body.user);
     expect(login.body.user).not.toHaveProperty('passwordHash');
 
     const me = await request(server)
-      .get('/auth/me')
+      .get('/v1/auth/me')
       .set('Authorization', `Bearer ${login.body.accessToken}`)
       .expect(200);
-    expectMatchesSchema(doc, schemaName(doc, '/auth/me', 'get', 200), me.body);
+    expectMatchesSchema(doc, schemaName(doc, '/v1/auth/me', 'get', 200), me.body);
   });
 });

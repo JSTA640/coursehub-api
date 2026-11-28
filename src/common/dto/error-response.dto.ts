@@ -18,7 +18,7 @@ export class ErrorResponseDto implements HttpErrorBody {
   })
   message: string | string[];
 
-  @ApiProperty({ example: '/courses' })
+  @ApiProperty({ example: '/v1/courses' })
   path: string;
 
   @ApiProperty({ example: '2026-11-28T15:00:00.000Z', format: 'date-time' })
