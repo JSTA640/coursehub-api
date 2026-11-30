@@ -7,6 +7,7 @@ API educativa desarrollada con NestJS, TypeORM y PostgreSQL para gestionar curso
 - Node.js 20 o superior.
 - npm.
 - PostgreSQL 14 o superior.
+- Docker Desktop (opcional, para la imagen de la Sesión 29).
 
 ```powershell
 npm install
@@ -96,6 +97,7 @@ matrículas permanecen almacenados tras reiniciar la API.
 | `POST` | `/auth/login` | Comprueba las credenciales y emite un token de acceso. | `{ "email": "ana@example.com", "password": "…" }` | Público |
 | `GET` | `/auth/me` | Devuelve la identidad del token autenticado. | — | JWT |
 | `GET` | `/diagnostics/unexpected-error` | Provoca un error inesperado de práctica (500 genérico). En producción responde `404`. | — | Público (solo desarrollo) |
+| `GET` | `/health` | Estado de la API y de la base (`{ status, database }`); `503` si PostgreSQL no responde. Sin versión, sin límite de tasa, fuera de OpenAPI. | — | Público |
 
 ## Registro de usuarios
 
@@ -343,6 +345,64 @@ cada Pull Request y en cada push a `main`:
 
 Detalle, capturas y auditoría de dependencias:
 [docs/sesion-26-github-actions.md](docs/sesion-26-github-actions.md).
+
+## Docker y preparación de producción (Sesión 29)
+
+La imagen se construye con un [`Dockerfile`](Dockerfile) multietapa:
+
+| Etapa | Base | Qué hace | Llega a la imagen final |
+| --- | --- | --- | --- |
+| `build` | `node:24-bookworm-slim` | `npm ci` (todas las dependencias) y `npm run build` | Solo `dist/` |
+| `runtime` | `node:24-bookworm-slim` | `npm ci --omit=dev`, usuario `node`, `HEALTHCHECK` a `/health` | Es la imagen final |
+
+Nest CLI, TypeScript, Jest y el código fuente no llegan a la imagen final.
+[`.dockerignore`](.dockerignore) deja fuera del contexto de construcción
+`node_modules`, `dist`, `*.tsbuildinfo`, todos los `.env*` (salvo `.env.example`),
+`.git`, las pruebas y la documentación.
+
+**Ningún valor de configuración vive en la imagen.** El Dockerfile solo fija
+`NODE_ENV=production`; el resto llega al ejecutar el contenedor. Las variables
+son las de [Variables de entorno](#variables-de-entorno). Las obligatorias son
+`DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` (no vacía en producción) y
+`JWT_SECRET` (32 caracteres o más).
+
+### Construir y ejecutar (práctica con PostgreSQL desechable)
+
+Requisito: Docker Desktop (o Docker Engine con Compose v2).
+
+```bash
+cp .env.docker.example .env.docker      # valores de práctica; .env.docker está en .gitignore
+docker compose --env-file .env.docker up --build -d
+docker compose --env-file .env.docker ps    # api debe pasar a "healthy"
+curl http://localhost:3000/health           # {"status":"ok","database":"up"}
+docker compose --env-file .env.docker down  # añade -v para borrar también la base
+```
+
+`--env-file` es obligatorio: sin él, Compose tomaría `DB_*` del `.env` de
+desarrollo.
+
+### Construir y ejecutar solo la imagen
+
+```bash
+docker build -t coursehub-api:0.0.1 .
+docker run --rm -p 3000:3000 --env-file .env.docker \
+  -e DB_HOST=<host-de-postgres> coursehub-api:0.0.1
+```
+
+En un servidor real, las variables vienen del gestor de secretos o del panel
+de la plataforma. No se escriben en el Dockerfile, en el repositorio ni en el
+registro de imágenes.
+
+### Limitaciones conocidas
+
+- Con `NODE_ENV=production`, `synchronize` está desactivado. En una base nueva
+  no se crean tablas, así que `/health` y `/` responden, pero las rutas `/v1/...`
+  fallan hasta que existan migraciones. Las migraciones todavía no forman parte
+  del proyecto.
+- `/docs` no se publica en producción (Sesión 27).
+- Una imagen multietapa no es segura por sí sola: hay que actualizar la etiqueta
+  base `node:24-bookworm-slim` y revisar dependencias (`npm audit`,
+  dependency-review del CI) de forma periódica.
 
 ## Persistencia, reglas y respuestas
 

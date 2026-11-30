@@ -20,6 +20,8 @@ async function bootstrap() {
   if (isSwaggerEnabled(config.get<string>('NODE_ENV'))) {
     setupSwagger(app);
   }
+  // Sesión 29: `docker stop` envía SIGTERM; Nest cierra conexiones (TypeORM) antes de salir.
+  app.enableShutdownHooks();
   const port = config.getOrThrow<number>('PORT');
   await app.listen(port);
 }
