@@ -1,16 +1,24 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createcourseDto } from './dto/create-courses.dto.js';
 import { FindOptionsOrder, Repository } from 'typeorm';
 import { Course } from './entities/course.entity.js';
 import { CoursesQueryDto } from './dto/courses-query.dto.js';
 import type { AuthenticatedUser } from '../auth/types/jwt-payload.type.js';
+import {
+  COURSE_EVENTS,
+  type CourseEventsPublisher,
+} from './application/ports/course-events.publisher.js';
 
 @Injectable()
 export class CoursesService {
+  private readonly logger = new Logger(CoursesService.name);
+
   constructor(
     @InjectRepository(Course)
     private readonly coursesRepository: Repository<Course>,
+    @Inject(COURSE_EVENTS)
+    private readonly events: CourseEventsPublisher,
   ) {} // 1
 
   async findAll(query: CoursesQueryDto) {
@@ -41,10 +49,28 @@ export class CoursesService {
     return course;
   }
 
-  create(dto: createcourseDto, actor: AuthenticatedUser) { // 6
+  async create(dto: createcourseDto, actor: AuthenticatedUser): Promise<Course> { // 6
     // El propietario sale de la identidad autenticada, nunca del cuerpo de la solicitud.
     const course = this.coursesRepository.create({ ...dto, createdByUserId: actor.id });
-    return this.coursesRepository.save(course);
+    const saved = await this.coursesRepository.save(course);
+    this.publishCreated(saved);
+    return saved;
+  }
+
+  // Sesión 30: el aviso sale solo después de guardar. Si la notificación falla, el curso
+  // ya existe y la respuesta REST no cambia: el aviso es un extra, no parte de la transacción.
+  private publishCreated(course: Course): void {
+    try {
+      this.events.courseCreated({
+        id: course.id,
+        title: course.title,
+        level: course.level,
+        createdByUserId: course.createdByUserId,
+        occurredAt: new Date().toISOString(),
+      });
+    } catch (error: unknown) {
+      this.logger.warn(`course.created not published for course ${course.id}: ${String(error)}`);
+    }
   }
 
   async remove(id: number) {

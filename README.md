@@ -98,6 +98,7 @@ matrículas permanecen almacenados tras reiniciar la API.
 | `GET` | `/auth/me` | Devuelve la identidad del token autenticado. | — | JWT |
 | `GET` | `/diagnostics/unexpected-error` | Provoca un error inesperado de práctica (500 genérico). En producción responde `404`. | — | Público (solo desarrollo) |
 | `GET` | `/health` | Estado de la API y de la base (`{ status, database }`); `503` si PostgreSQL no responde. Sin versión, sin límite de tasa, fuera de OpenAPI. | — | Público |
+| `WS` | `/notifications` (socket.io) | Aviso `course.created` en tiempo real al crear un curso. Solo servidor → cliente. | `auth: { token }` en el handshake | JWT · cualquier rol |
 
 ## Registro de usuarios
 
@@ -403,6 +404,100 @@ registro de imágenes.
 - Una imagen multietapa no es segura por sí sola: hay que actualizar la etiqueta
   base `node:24-bookworm-slim` y revisar dependencias (`npm audit`,
   dependency-review del CI) de forma periódica.
+
+## Carga básica y extensión WebSocket (Sesión 30)
+
+### Carga básica: medición, no garantía
+
+[`scripts/load-test.mjs`](scripts/load-test.mjs) usa autocannon y ejecuta tres
+escenarios. Cada uno declara su hipótesis antes de medir. **Límites de
+seguridad:** solo se ejecuta contra `localhost`, `127.0.0.1` o `::1`; como
+máximo admite 20 conexiones y 30 s por escenario, y antes de empezar comprueba
+`/health`.
+
+```bash
+npm run start:dev          # en otra terminal: la API local
+npm run load:test          # usa PORT de .env; o API_URL=http://localhost:3000 npm run load:test
+```
+
+Resultado de referencia (30/11/2026, MacBook Apple M1 × 8, 8 GB, Node 24.22.1,
+`NODE_ENV=development`, `LOG_LEVEL=log`, PostgreSQL local):
+
+| Escenario | Ruta | Conexiones | Carga | Códigos | p50 | p99 | Hipótesis |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `health` | `/health` | 10 | 15 s | 136 912 × 200 | 0 ms | 4 ms | Se cumple (0 errores, p99 < 50 ms) |
+| `courses-dentro-del-limite` | `/v1/courses?limit=10` | 1 | 15 solicitudes | 15 × 200 | 0 ms | 16 ms | Se cumple (todas 200, p99 < 100 ms) |
+| `courses-sobre-el-limite` | `/v1/courses?limit=10` | 5 | 40 solicitudes | 5 × 200, 35 × 429 | 1 ms | 9 ms | Se cumple (429, ningún 5xx) |
+
+Lectura de los resultados:
+
+- **Los 429 no son una falla.** El `ThrottlerGuard` (Sesión 20) admite 20
+  solicitudes por minuto, por cliente y por ruta: 15 + 5 = 20 respuestas 200 y
+  después 429. Antes de subir la carga se investigó la causa: era el límite,
+  no la base de datos. Para medir más volumen de `/v1/courses` habría que
+  hacerlo en un entorno autorizado y con el límite configurado a propósito, no
+  quitándolo.
+- **No se compara una ruta pública con una protegida.** La única GET protegida
+  (`/v1/auth/me`) no consulta la base y `/v1/courses` sí, así que las
+  condiciones no son equivalentes.
+- **Esto no certifica capacidad.** Es un portátil, con un solo cliente en la
+  misma máquina, registros en consola y una tabla casi vacía. Los números
+  sirven para comparar cambios en este mismo entorno, no para prometer
+  rendimiento en producción.
+
+Cada ejecución guarda el entorno y los resultados en `load-results/` (ignorado
+por git).
+
+### Extensión: notificación WebSocket `course.created`
+
+**Caso de uso mínimo:** cuando un `admin` o `teacher` crea un curso con
+`POST /v1/courses`, todas las personas conectadas con un JWT válido reciben el
+aviso al instante, sin consultar la API cada cierto tiempo.
+
+| Aspecto | Decisión |
+| --- | --- |
+| Transporte | socket.io, espacio de nombres `/notifications` (mismo puerto que la API) |
+| Evento | `course.created` → `{ id, title, level, createdByUserId, occurredAt }` (datos ya públicos en `GET /v1/courses`) |
+| Autenticación | JWT en `auth.token` del handshake, nunca en la URL. Firma, expiración y payload se verifican igual que en HTTP. Sin token válido, `connect_error: Unauthorized` |
+| Expiración | Al vencer el token, el servidor envía `session.expired` y cierra la conexión |
+| Dirección | Solo servidor → cliente: no hay `@SubscribeMessage` y el tamaño máximo de mensaje es 1 KB |
+| CORS | Los mismos `CORS_ORIGINS` que la API REST |
+| Arquitectura | `CoursesService` depende del puerto `COURSE_EVENTS` ([course-events.publisher.ts](src/courses/application/ports/course-events.publisher.ts)). El gateway ([course-events.gateway.ts](src/notifications/course-events.gateway.ts)) es su adaptador |
+| Fallos | El aviso se envía después de guardar. Si falla, el curso ya existe y la respuesta REST no cambia |
+
+Comprobar la extensión (dos terminales, con la API en marcha):
+
+```bash
+# 1) Obtener un token: POST /v1/auth/login (Postman, Swagger o curl) y copiar accessToken.
+# 2) Escuchar notificaciones:
+TOKEN=<accessToken> npm run ws:listen
+# 3) En otra terminal o en Postman, crear un curso con un token de admin o teacher:
+curl -X POST http://localhost:3000/v1/courses \
+  -H "Authorization: Bearer <token-admin-o-teacher>" -H "Content-Type: application/json" \
+  -d '{"title":"WebSocket en tiempo real","level":"intermediate"}'
+```
+
+La terminal del paso 2 muestra `course.created` con el curso. Con
+`TOKEN=malo npm run ws:listen` aparece `Conexión rechazada: Unauthorized`.
+
+**Pruebas:**
+
+- [`socket-auth.spec.ts`](src/notifications/socket-auth.spec.ts): token
+  ausente, malformado, firmado con otro secreto, expirado o con rol inválido.
+- [`courses.service.spec.ts`](src/courses/courses.service.spec.ts): publica
+  después de guardar, no publica si guardar falla y una falla del aviso no
+  rompe la creación.
+- [`notifications.e2e-spec.ts`](test/notifications.e2e-spec.ts): un cliente
+  socket.io real se rechaza sin token, recibe el evento cuando un `teacher`
+  crea un curso y no recibe nada si la creación se rechaza con 403.
+
+**Límites:**
+
+- Las conexiones WebSocket no pasan por el `ThrottlerGuard` HTTP.
+- Con varias instancias de la API, cada una solo avisa a sus propios clientes;
+  haría falta un adaptador compartido, como Redis.
+- El aviso no se guarda: quien no esté conectado no lo recibe.
+- La REST API sigue siendo la única forma de crear o modificar cursos.
 
 ## Persistencia, reglas y respuestas
 

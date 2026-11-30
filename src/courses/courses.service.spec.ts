@@ -6,6 +6,7 @@ import { Course } from './entities/course.entity.js';
 import { CoursesService } from './courses.service.js';
 import type { AuthenticatedUser } from '../auth/types/jwt-payload.type.js';
 import { UserRole } from '../users/user-role.enum.js';
+import { COURSE_EVENTS } from './application/ports/course-events.publisher.js';
 
 type AnyFn = (...args: unknown[]) => unknown;
 type AsyncFn = (...args: unknown[]) => Promise<unknown>;
@@ -20,7 +21,10 @@ describe('CoursesService', () => {
     remove: jest.Mock<AsyncFn>;
   };
 
+  let events: { courseCreated: jest.Mock<AnyFn> };
+
   beforeEach(async () => {
+    events = { courseCreated: jest.fn<AnyFn>() };
     repository = {
       findAndCount: jest.fn<AsyncFn>(),
       findOneBy: jest.fn<AsyncFn>(),
@@ -32,6 +36,7 @@ describe('CoursesService', () => {
       providers: [
         CoursesService,
         { provide: getRepositoryToken(Course), useValue: repository },
+        { provide: COURSE_EVENTS, useValue: events },
       ],
     }).compile();
 
@@ -155,6 +160,47 @@ describe('CoursesService', () => {
         level: 'beginner',
         createdByUserId: owner.id,
       });
+    });
+  });
+
+  // Sesión 30: el aviso en tiempo real sale después de guardar y nunca rompe la creación.
+  describe('course.created event', () => {
+    const owner: AuthenticatedUser = { id: 2, email: 'docente@example.com', role: UserRole.TEACHER };
+
+    it('publishes the saved course with its generated id', async () => {
+      repository.save.mockImplementation(async (entity) => ({ ...(entity as object), id: 11 }));
+
+      await service.create({ title: 'Docker', level: 'intermediate' }, owner);
+
+      expect(events.courseCreated).toHaveBeenCalledWith({
+        id: 11,
+        title: 'Docker',
+        level: 'intermediate',
+        createdByUserId: owner.id,
+        occurredAt: expect.any(String),
+      });
+    });
+
+    it('does not publish when saving fails', async () => {
+      repository.save.mockImplementation(async () => {
+        throw new Error('db down');
+      });
+
+      await expect(
+        service.create({ title: 'Docker', level: 'beginner' }, owner),
+      ).rejects.toThrow('db down');
+      expect(events.courseCreated).not.toHaveBeenCalled();
+    });
+
+    it('still returns the course when the notification fails', async () => {
+      repository.save.mockImplementation(async (entity) => ({ ...(entity as object), id: 12 }));
+      events.courseCreated.mockImplementation(() => {
+        throw new Error('socket server down');
+      });
+
+      await expect(
+        service.create({ title: 'Docker', level: 'beginner' }, owner),
+      ).resolves.toMatchObject({ id: 12 });
     });
   });
 });

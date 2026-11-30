@@ -5,6 +5,7 @@ import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { AppModule } from '../../src/app.module.js';
 import { configureVersioning } from '../../src/config/versioning.config.js';
+import { CorsIoAdapter } from '../../src/notifications/cors-io.adapter.js';
 import { User } from '../../src/users/entities/user.entity.js';
 import { UserRole } from '../../src/users/user-role.enum.js';
 
@@ -20,6 +21,7 @@ export async function createTestApp(): Promise<INestApplication> {
 
   const app = moduleRef.createNestApplication();
   configureVersioning(app);
+  app.useWebSocketAdapter(new CorsIoAdapter(app, ['http://localhost:5173']));
   app.useGlobalPipes(
     new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
   );

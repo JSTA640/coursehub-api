@@ -7,13 +7,17 @@ import type { AppLogLevel } from './config/env.validation.js';
 import { resolveLogLevels } from './config/logger.config.js';
 import { isSwaggerEnabled, setupSwagger } from './config/swagger.config.js';
 import { configureVersioning } from './config/versioning.config.js';
+import { CorsIoAdapter } from './notifications/cors-io.adapter.js';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
   const config = app.get(ConfigService);
   app.useLogger(resolveLogLevels(config.getOrThrow<AppLogLevel>('LOG_LEVEL')));
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
-  app.enableCors(buildCorsOptions(parseCorsOrigins(config.getOrThrow<string>('CORS_ORIGINS'))));
+  const corsOrigins = parseCorsOrigins(config.getOrThrow<string>('CORS_ORIGINS'));
+  app.enableCors(buildCorsOptions(corsOrigins));
+  // Sesión 30: WebSocket (/notifications) con los mismos orígenes permitidos que REST.
+  app.useWebSocketAdapter(new CorsIoAdapter(app, corsOrigins));
   // Sesión 28: /v1/... antes de generar OpenAPI, para que /docs muestre las rutas reales.
   configureVersioning(app);
   // Sesión 27: documentación OpenAPI en /docs (JSON en /docs-json), nunca en producción.
