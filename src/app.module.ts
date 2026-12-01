@@ -18,6 +18,7 @@ import { HttpErrorFilter } from './common/filters/http-error.filter.js';
 import { TimingInterceptor } from './common/interceptors/timing.interceptor.js';
 import { RequestLoggerMiddleware } from './common/middleware/request-logger.middleware.js';
 import { DiagnosticsController } from './diagnostics/diagnostics.controller.js';
+import { HealthController } from './health/health.controller.js';
 
 @Module({
   imports: [
@@ -43,7 +44,12 @@ import { DiagnosticsController } from './diagnostics/diagnostics.controller.js';
     UsersModule,
     AuthModule,
   ],
-  controllers: [AppController, WelcomeController, DiagnosticsController],
+  controllers: [
+    AppController,
+    WelcomeController,
+    DiagnosticsController,
+    HealthController,
+  ],
   providers: [
     AppService,
     WelcomeService,

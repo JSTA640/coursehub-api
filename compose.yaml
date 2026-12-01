@@ -1,0 +1,32 @@
+# Sesión 29 · Entorno de práctica: la imagen de la API + un PostgreSQL desechable.
+# Uso: cp .env.docker.example .env.docker
+#      docker compose --env-file .env.docker up --build
+# --env-file es obligatorio: sin él, compose interpolaría ${DB_*} desde el .env de desarrollo.
+services:
+  db:
+    image: postgres:17
+    environment:
+      # Mismos valores que usa la API, tomados de .env.docker (no escritos aquí).
+      POSTGRES_DB: ${DB_NAME:?define DB_NAME en .env.docker}
+      POSTGRES_USER: ${DB_USER:?define DB_USER en .env.docker}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?define DB_PASSWORD en .env.docker}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: .
+    image: coursehub-api:0.0.1
+    env_file: .env.docker
+    ports:
+      - "3000:${PORT:-3000}"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  db-data:

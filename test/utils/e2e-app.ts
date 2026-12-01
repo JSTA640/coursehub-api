@@ -4,12 +4,14 @@ import { ThrottlerGuard } from '@nestjs/throttler';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { AppModule } from '../../src/app.module.js';
+import { configureVersioning } from '../../src/config/versioning.config.js';
+import { CorsIoAdapter } from '../../src/notifications/cors-io.adapter.js';
 import { User } from '../../src/users/entities/user.entity.js';
 import { UserRole } from '../../src/users/user-role.enum.js';
 
 export const PRACTICE_PASSWORD = 'practice-password-2026';
 
-// Misma tubería HTTP que main.ts; el límite de tasa tiene su propia prueba
+// Misma tubería HTTP que main.ts (incluido el versionado /v1); el límite de tasa tiene su propia prueba
 // (auth.throttle.spec.ts) y aquí se desactiva para no recibir 429.
 export async function createTestApp(): Promise<INestApplication> {
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
@@ -18,6 +20,8 @@ export async function createTestApp(): Promise<INestApplication> {
     .compile();
 
   const app = moduleRef.createNestApplication();
+  configureVersioning(app);
+  app.useWebSocketAdapter(new CorsIoAdapter(app, ['http://localhost:5173']));
   app.useGlobalPipes(
     new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
   );
@@ -42,14 +46,14 @@ export async function tokenFor(app: INestApplication, role: UserRole): Promise<s
   const server = app.getHttpServer();
   const email = `${role}-e2e@example.edu`;
   const registration = await request(server)
-    .post('/auth/register')
+    .post('/v1/auth/register')
     .send({ email, password: PRACTICE_PASSWORD })
     .expect(201);
   if (role !== UserRole.STUDENT) {
     await app.get(DataSource).getRepository(User).update(registration.body.id, { role });
   }
   const login = await request(server)
-    .post('/auth/login')
+    .post('/v1/auth/login')
     .send({ email, password: PRACTICE_PASSWORD })
     .expect(200);
   return login.body.accessToken;

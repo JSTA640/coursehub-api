@@ -1,0 +1,30 @@
+# Sesión 29 · Lo que NUNCA entra al contexto de construcción de la imagen.
+
+# Dependencias y compilados locales: la imagen los genera con npm ci y nest build.
+node_modules
+dist
+coverage
+*.tsbuildinfo
+
+# Secretos y configuración local: los valores llegan como variables al ejecutar.
+.env
+.env.*
+!.env.example
+
+# Control de versiones, CI, editores y sistema.
+.git
+.github
+.gitignore
+.vscode
+.idea
+.DS_Store
+*.log
+
+# No se necesitan para ejecutar la API.
+test
+docs
+postman
+README.md
+Dockerfile
+.dockerignore
+compose.yaml

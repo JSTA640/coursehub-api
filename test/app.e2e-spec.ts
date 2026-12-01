@@ -4,6 +4,7 @@ import { ThrottlerGuard } from '@nestjs/throttler';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { AppModule } from '../src/app.module.js';
+import { configureVersioning } from '../src/config/versioning.config.js';
 import { Course } from '../src/courses/entities/course.entity.js';
 import { Enrollment } from '../src/enrollments/entities/enrollment.entity.js';
 import { Student } from '../src/students/entities/student.entity.js';
@@ -31,6 +32,7 @@ describe('AppController (e2e)', () => {
       .compile();
 
     const application = moduleFixture.createNestApplication();
+    configureVersioning(application);
     application.useGlobalPipes(
       new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
     );
@@ -46,12 +48,12 @@ describe('AppController (e2e)', () => {
     const email = `admin-e2e-${tag}@example.edu`;
     const password = 'practice-password-2026';
     const registration = await request(server)
-      .post('/auth/register')
+      .post('/v1/auth/register')
       .send({ email, password })
       .expect(201);
     userId = registration.body.id;
     await app!.get(DataSource).getRepository(User).update(userId!, { role: UserRole.ADMIN });
-    const login = await request(server).post('/auth/login').send({ email, password }).expect(200);
+    const login = await request(server).post('/v1/auth/login').send({ email, password }).expect(200);
     return login.body.accessToken;
   }
 
@@ -73,7 +75,7 @@ describe('AppController (e2e)', () => {
     const password = 'practice-password-2026';
 
     const registration = await request(server)
-      .post('/auth/register')
+      .post('/v1/auth/register')
       .send({ email, password })
       .expect(201);
     userId = registration.body.id;
@@ -86,23 +88,23 @@ describe('AppController (e2e)', () => {
     expect(registration.text).not.toContain('password');
 
     await request(server)
-      .post('/auth/register')
+      .post('/v1/auth/register')
       .send({ email: ` ${email.toUpperCase()} `, password })
       .expect(409);
 
     const login = await request(server)
-      .post('/auth/login')
+      .post('/v1/auth/login')
       .send({ email: ` ${email.toUpperCase()} `, password })
       .expect(200);
     expect(login.body).toEqual({ accessToken: expect.any(String), user: registration.body });
     expect(login.text).not.toContain('password');
 
     const incorrectPassword = await request(server)
-      .post('/auth/login')
+      .post('/v1/auth/login')
       .send({ email, password: 'different-practice-password' })
       .expect(401);
     const unknownEmail = await request(server)
-      .post('/auth/login')
+      .post('/v1/auth/login')
       .send({ email: `unknown-${email}`, password })
       .expect(401);
     // Mismo error público (sin pistas sobre la cuenta); solo cambian timestamp y requestId.
@@ -112,7 +114,7 @@ describe('AppController (e2e)', () => {
     expect(stable(unknownEmail.body)).toEqual(stable(incorrectPassword.body));
 
     await request(server)
-      .post('/auth/login')
+      .post('/v1/auth/login')
       .send({ email: 'not-an-email', password: 'short' })
       .expect(400);
   });
@@ -120,10 +122,10 @@ describe('AppController (e2e)', () => {
   it('returns uniform public errors for 400, 404 and unexpected 500', async () => {
     const server = app!.getHttpServer();
 
-    const badId = await request(server).get('/courses/abc').expect(400);
-    expect(badId.body).toMatchObject({ statusCode: 400, error: 'Bad Request', path: '/courses/abc' });
+    const badId = await request(server).get('/v1/courses/abc').expect(400);
+    expect(badId.body).toMatchObject({ statusCode: 400, error: 'Bad Request', path: '/v1/courses/abc' });
 
-    const missing = await request(server).get('/courses/2147483647').expect(404);
+    const missing = await request(server).get('/v1/courses/2147483647').expect(404);
     expect(missing.body).toMatchObject({ statusCode: 404, error: 'Not Found' });
 
     const unexpected = await request(server).get('/diagnostics/unexpected-error').expect(500);
@@ -155,7 +157,7 @@ describe('AppController (e2e)', () => {
     const auth = { Authorization: `Bearer ${adminToken}` };
 
     const firstCourseResponse = await request(server)
-      .post('/courses')
+      .post('/v1/courses')
       .set(auth)
       .send({ title: `Curso prueba ${uniqueTag}`, level: 'beginner' })
       .expect(201);
@@ -164,20 +166,20 @@ describe('AppController (e2e)', () => {
 
     // PATCH pasa por UpdateCourseUseCase y el adaptador TypeORM: mismo contrato HTTP.
     const renamed = await request(server)
-      .patch(`/courses/${firstCourseId}`)
+      .patch(`/v1/courses/${firstCourseId}`)
       .set(auth)
       .send({ title: `Curso prueba ${uniqueTag}` })
       .expect(200);
     expect(renamed.body).toMatchObject({ id: firstCourseId, title: `Curso prueba ${uniqueTag}` });
-    await request(server).patch('/courses/2147483647').set(auth).send({ title: 'x' }).expect(404);
-    await request(server).patch(`/courses/${firstCourseId}`).send({ title: 'x' }).expect(401);
+    await request(server).patch('/v1/courses/2147483647').set(auth).send({ title: 'x' }).expect(404);
+    await request(server).patch(`/v1/courses/${firstCourseId}`).send({ title: 'x' }).expect(401);
 
     const paginationCourseTitles = [`Álgebra ${uniqueTag}`, `Biología ${uniqueTag}`,
       `Cálculo ${uniqueTag}`, `Diseño ${uniqueTag}`, `Estadística ${uniqueTag}`,
       `Física ${uniqueTag}`, `Geometría ${uniqueTag}`];
     for (const title of paginationCourseTitles) {
       const response = await request(server)
-        .post('/courses')
+        .post('/v1/courses')
         .set(auth)
         .send({ title, level: 'beginner' })
         .expect(201);
@@ -185,7 +187,7 @@ describe('AppController (e2e)', () => {
     }
 
     const secondCourseResponse = await request(server)
-      .post('/courses')
+      .post('/v1/courses')
       .set(auth)
       .send({ title: `Otro curso ${uniqueTag}`, level: 'intermediate' })
       .expect(201);
@@ -193,11 +195,11 @@ describe('AppController (e2e)', () => {
     courseIds.push(secondCourseId);
 
     const firstPage = await request(server)
-      .get('/courses')
+      .get('/v1/courses')
       .query({ level: 'beginner', page: 1, limit: 3, sortBy: 'title', order: 'ASC' })
       .expect(200);
     const secondPage = await request(server)
-      .get('/courses')
+      .get('/v1/courses')
       .query({ level: 'beginner', page: 2, limit: 3, sortBy: 'title', order: 'ASC' })
       .expect(200);
     expect(firstPage.body.items).toHaveLength(3);
@@ -218,17 +220,17 @@ describe('AppController (e2e)', () => {
       { sortBy: 'createdAt' },
       { order: 'sideways' },
     ]) {
-      await request(server).get('/courses').query(invalidQuery).expect(400);
+      await request(server).get('/v1/courses').query(invalidQuery).expect(400);
     }
 
-    const defaultList = await request(server).get('/courses').expect(200);
+    const defaultList = await request(server).get('/v1/courses').expect(200);
     expect(defaultList.body).toHaveProperty('items');
     expect(defaultList.body).toHaveProperty('meta');
     expect(defaultList.body.items.length).toBeLessThanOrEqual(10);
     expect(defaultList.body.meta).toMatchObject({ page: 1, limit: 10 });
 
     const studentResponse = await request(server)
-      .post('/students')
+      .post('/v1/students')
       .send({
         name: 'Estudiante de prueba',
         email,
@@ -242,7 +244,7 @@ describe('AppController (e2e)', () => {
     expect(studentResponse.body).toMatchObject({ email, isActive: true, semester: 4 });
 
     await request(server)
-      .post('/students')
+      .post('/v1/students')
       .send({
         name: 'Correo duplicado',
         email,
@@ -253,24 +255,24 @@ describe('AppController (e2e)', () => {
       .expect(409);
 
     const filteredStudents = await request(server)
-      .get('/students')
+      .get('/v1/students')
       .query({ career, semester: 4, isActive: true })
       .expect(200);
     expect(filteredStudents.body.map((student: Student) => student.id)).toContain(studentId);
 
     await request(server)
-      .patch(`/students/${studentId}`)
+      .patch(`/v1/students/${studentId}`)
       .send({ name: 'Estudiante actualizado' })
       .expect(200);
 
     const enrollmentResponse = await request(server)
-      .post('/enrollments')
+      .post('/v1/enrollments')
       .send({ studentId, courseId: firstCourseId })
       .expect(201);
     enrollmentId = enrollmentResponse.body.id;
 
     const otherStudentResponse = await request(server)
-      .post('/students')
+      .post('/v1/students')
       .send({
         name: 'Otro estudiante de prueba',
         email: `otro-${uniqueTag}@example.edu`,
@@ -282,13 +284,13 @@ describe('AppController (e2e)', () => {
       .expect(201);
     otherStudentId = otherStudentResponse.body.id;
     const otherEnrollmentResponse = await request(server)
-      .post('/enrollments')
+      .post('/v1/enrollments')
       .send({ studentId: otherStudentId, courseId: secondCourseId })
       .expect(201);
     otherEnrollmentId = otherEnrollmentResponse.body.id;
 
     const enrollmentPageOne = await request(server)
-      .get('/enrollments')
+      .get('/v1/enrollments')
       .query({
         search: uniqueTag,
         activeOnly: 'true',
@@ -297,7 +299,7 @@ describe('AppController (e2e)', () => {
       })
       .expect(200);
     const enrollmentPageTwo = await request(server)
-      .get('/enrollments')
+      .get('/v1/enrollments')
       .query({
         search: uniqueTag,
         activeOnly: 'true',
@@ -314,7 +316,7 @@ describe('AppController (e2e)', () => {
     expect(enrollmentPageOne.body.items[0]).toHaveProperty('course.title');
 
     const combinedFilters = await request(server)
-      .get('/enrollments')
+      .get('/v1/enrollments')
       .query({
         search: `CURSO PRUEBA ${uniqueTag}`,
         studentId,
@@ -328,7 +330,7 @@ describe('AppController (e2e)', () => {
     expect(combinedFilters.body.items[0].id).toBe(enrollmentId);
 
     const injectionSearch = await request(server)
-      .get('/enrollments')
+      .get('/v1/enrollments')
       .query({ search: "' OR 1=1 --", page: 1, limit: 5 })
       .expect(200);
     expect(injectionSearch.body).toMatchObject({
@@ -336,7 +338,7 @@ describe('AppController (e2e)', () => {
       meta: { total: 0, page: 1, limit: 5 },
     });
     const missingSearch = await request(server)
-      .get('/enrollments')
+      .get('/v1/enrollments')
       .query({ search: `no-match-${uniqueTag}` })
       .expect(200);
     expect(missingSearch.body).toMatchObject({
@@ -344,45 +346,46 @@ describe('AppController (e2e)', () => {
       meta: { total: 0, page: 1, limit: 10 },
     });
     const invalidPage = await request(server)
-      .get('/enrollments')
+      .get('/v1/enrollments')
       .query({ page: 0 })
       .expect(400);
     expect(invalidPage.body).toBeDefined();
     await request(server)
-      .get('/enrollments')
+      .get('/v1/enrollments')
       .query({ activeOnly: 'sometimes' })
       .expect(400);
 
     await request(server)
-      .post('/enrollments')
+      .post('/v1/enrollments')
       .send({ studentId, courseId: firstCourseId })
       .expect(409);
 
     await request(server)
-      .patch(`/students/${studentId}/status`)
+      .patch(`/v1/students/${studentId}/status`)
       .send({ isActive: false })
       .expect(200);
 
     const inactiveStudents = await request(server)
-      .get('/students')
+      .get('/v1/students')
       .query({ career, isActive: false })
       .expect(200);
     expect(inactiveStudents.body.map((student: Student) => student.id)).toContain(studentId);
 
     await request(server)
-      .post('/enrollments')
+      .post('/v1/enrollments')
       .send({ studentId, courseId: secondCourseId })
       .expect(400);
 
     await request(server)
-      .delete(`/students/${studentId}`)
+      .delete(`/v1/students/${studentId}`)
+      .set(auth)
       .expect(400);
 
     await app!.close();
     app = await createApp();
 
     const persistedStudent = await request(app.getHttpServer())
-      .get(`/students/${studentId}`)
+      .get(`/v1/students/${studentId}`)
       .expect(200);
     expect(persistedStudent.body).toMatchObject({
       id: studentId,
@@ -392,7 +395,7 @@ describe('AppController (e2e)', () => {
     });
 
     const persistedEnrollment = await request(app.getHttpServer())
-      .get('/enrollments')
+      .get('/v1/enrollments')
       .query({ studentId, courseId: firstCourseId })
       .expect(200);
     expect(persistedEnrollment.body.items).toHaveLength(1);
@@ -403,35 +406,39 @@ describe('AppController (e2e)', () => {
     });
 
     await request(app.getHttpServer())
-      .delete(`/enrollments/${enrollmentId}`)
+      .delete(`/v1/enrollments/${enrollmentId}`)
+      .set(auth)
       .expect(204);
     enrollmentId = undefined;
 
     const remainingEnrollments = await request(app.getHttpServer())
-      .get('/enrollments')
+      .get('/v1/enrollments')
       .query({ studentId, courseId: firstCourseId })
       .expect(200);
     expect(remainingEnrollments.body.items).toHaveLength(0);
 
     await request(app.getHttpServer())
-      .patch(`/students/${studentId}/status`)
+      .patch(`/v1/students/${studentId}/status`)
       .send({ isActive: true })
       .expect(200);
     await request(app.getHttpServer())
-      .delete(`/students/${studentId}`)
+      .delete(`/v1/students/${studentId}`)
+      .set(auth)
       .expect(204);
     studentId = undefined;
     await request(app.getHttpServer())
-      .delete(`/enrollments/${otherEnrollmentId}`)
+      .delete(`/v1/enrollments/${otherEnrollmentId}`)
+      .set(auth)
       .expect(204);
     otherEnrollmentId = undefined;
     await request(app.getHttpServer())
-      .delete(`/students/${otherStudentId}`)
+      .delete(`/v1/students/${otherStudentId}`)
+      .set(auth)
       .expect(204);
     otherStudentId = undefined;
 
     for (const courseId of courseIds) {
-      await request(app.getHttpServer()).delete(`/courses/${courseId}`).set(auth).expect(200);
+      await request(app.getHttpServer()).delete(`/v1/courses/${courseId}`).set(auth).expect(200);
     }
     courseIds = [];
   });

@@ -7,6 +7,7 @@ API educativa desarrollada con NestJS, TypeORM y PostgreSQL para gestionar curso
 - Node.js 20 o superior.
 - npm.
 - PostgreSQL 14 o superior.
+- Docker Desktop (opcional, para la imagen de la Sesión 29).
 
 ```powershell
 npm install
@@ -86,16 +87,18 @@ matrículas permanecen almacenados tras reiniciar la API.
 | `GET` | `/students/:id` | Consulta estudiante. | ID de estudiante | Público |
 | `PATCH` | `/students/:id` | Modifica estudiante. | Body parcial validado por `UpdateStudentDto` | Público |
 | `PATCH` | `/students/:id/status` | Cambia el estado activo. | `{ "isActive": false }` | Público |
-| `DELETE` | `/students/:id` | Elimina estudiante activo sin matrículas. | ID de estudiante | Público |
+| `DELETE` | `/students/:id` | Elimina estudiante activo sin matrículas. | ID de estudiante | JWT · `admin` (Sesión 31) |
 | `POST` | `/enrollments` | Crea matrícula. | `{ "studentId": 1, "courseId": 1 }` | Público |
 | `GET` | `/enrollments` | Busca y pagina matrículas incluyendo estudiante y curso. | `search`, `studentId`, `courseId`, `activeOnly`, `page`, `limit` | Público |
 | `GET` | `/students/:studentId/enrollments` | Lista matrículas del estudiante. | ID de estudiante | Público |
 | `GET` | `/courses/:courseId/enrollments` | Lista matrículas del curso. | ID de curso | Público |
-| `DELETE` | `/enrollments/:id` | Cancela matrícula. | ID de matrícula | Público |
+| `DELETE` | `/enrollments/:id` | Cancela matrícula. | ID de matrícula | JWT · `admin` (Sesión 31) |
 | `POST` | `/auth/register` | Registra una cuenta de usuario. | `{ "email": "ana@example.com", "password": "…" }` | Público |
 | `POST` | `/auth/login` | Comprueba las credenciales y emite un token de acceso. | `{ "email": "ana@example.com", "password": "…" }` | Público |
 | `GET` | `/auth/me` | Devuelve la identidad del token autenticado. | — | JWT |
 | `GET` | `/diagnostics/unexpected-error` | Provoca un error inesperado de práctica (500 genérico). En producción responde `404`. | — | Público (solo desarrollo) |
+| `GET` | `/health` | Estado de la API y de la base (`{ status, database }`); `503` si PostgreSQL no responde. Sin versión, sin límite de tasa, fuera de OpenAPI. | — | Público |
+| `WS` | `/notifications` (socket.io) | Aviso `course.created` en tiempo real al crear un curso. Solo servidor → cliente. | `auth: { token }` en el handshake | JWT · cualquier rol |
 
 ## Registro de usuarios
 
@@ -344,6 +347,328 @@ cada Pull Request y en cada push a `main`:
 Detalle, capturas y auditoría de dependencias:
 [docs/sesion-26-github-actions.md](docs/sesion-26-github-actions.md).
 
+## Docker y preparación de producción (Sesión 29)
+
+La imagen se construye con un [`Dockerfile`](Dockerfile) multietapa:
+
+| Etapa | Base | Qué hace | Llega a la imagen final |
+| --- | --- | --- | --- |
+| `build` | `node:24-bookworm-slim` | `npm ci` (todas las dependencias) y `npm run build` | Solo `dist/` |
+| `runtime` | `node:24-bookworm-slim` | `npm ci --omit=dev`, usuario `node`, `HEALTHCHECK` a `/health` | Es la imagen final |
+
+Nest CLI, TypeScript, Jest y el código fuente no llegan a la imagen final.
+[`.dockerignore`](.dockerignore) deja fuera del contexto de construcción
+`node_modules`, `dist`, `*.tsbuildinfo`, todos los `.env*` (salvo `.env.example`),
+`.git`, las pruebas y la documentación.
+
+**Ningún valor de configuración vive en la imagen.** El Dockerfile solo fija
+`NODE_ENV=production`; el resto llega al ejecutar el contenedor. Las variables
+son las de [Variables de entorno](#variables-de-entorno). Las obligatorias son
+`DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` (no vacía en producción) y
+`JWT_SECRET` (32 caracteres o más).
+
+### Construir y ejecutar (práctica con PostgreSQL desechable)
+
+Requisito: Docker Desktop (o Docker Engine con Compose v2).
+
+```bash
+cp .env.docker.example .env.docker      # valores de práctica; .env.docker está en .gitignore
+docker compose --env-file .env.docker up --build -d
+docker compose --env-file .env.docker ps    # api debe pasar a "healthy"
+curl http://localhost:3000/health           # {"status":"ok","database":"up"}
+docker compose --env-file .env.docker down  # añade -v para borrar también la base
+```
+
+`--env-file` es obligatorio: sin él, Compose tomaría `DB_*` del `.env` de
+desarrollo.
+
+### Construir y ejecutar solo la imagen
+
+```bash
+docker build -t coursehub-api:0.0.1 .
+docker run --rm -p 3000:3000 --env-file .env.docker \
+  -e DB_HOST=<host-de-postgres> coursehub-api:0.0.1
+```
+
+En un servidor real, las variables vienen del gestor de secretos o del panel
+de la plataforma. No se escriben en el Dockerfile, en el repositorio ni en el
+registro de imágenes.
+
+### Limitaciones conocidas
+
+- Con `NODE_ENV=production`, `synchronize` está desactivado. En una base nueva
+  no se crean tablas, así que `/health` y `/` responden, pero las rutas `/v1/...`
+  fallan hasta que existan migraciones. Las migraciones todavía no forman parte
+  del proyecto.
+- `/docs` no se publica en producción (Sesión 27).
+- Una imagen multietapa no es segura por sí sola: hay que actualizar la etiqueta
+  base `node:24-bookworm-slim` y revisar dependencias (`npm audit`,
+  dependency-review del CI) de forma periódica.
+
+## Carga básica y extensión WebSocket (Sesión 30)
+
+### Carga básica: medición, no garantía
+
+[`scripts/load-test.mjs`](scripts/load-test.mjs) usa autocannon y ejecuta tres
+escenarios. Cada uno declara su hipótesis antes de medir. **Límites de
+seguridad:** solo se ejecuta contra `localhost`, `127.0.0.1` o `::1`; como
+máximo admite 20 conexiones y 30 s por escenario, y antes de empezar comprueba
+`/health`.
+
+```bash
+npm run start:dev          # en otra terminal: la API local
+npm run load:test          # usa PORT de .env; o API_URL=http://localhost:3000 npm run load:test
+```
+
+Resultado de referencia (30/11/2026, MacBook Apple M1 × 8, 8 GB, Node 24.22.1,
+`NODE_ENV=development`, `LOG_LEVEL=log`, PostgreSQL local):
+
+| Escenario | Ruta | Conexiones | Carga | Códigos | p50 | p99 | Hipótesis |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `health` | `/health` | 10 | 15 s | 136 912 × 200 | 0 ms | 4 ms | Se cumple (0 errores, p99 < 50 ms) |
+| `courses-dentro-del-limite` | `/v1/courses?limit=10` | 1 | 15 solicitudes | 15 × 200 | 0 ms | 16 ms | Se cumple (todas 200, p99 < 100 ms) |
+| `courses-sobre-el-limite` | `/v1/courses?limit=10` | 5 | 40 solicitudes | 5 × 200, 35 × 429 | 1 ms | 9 ms | Se cumple (429, ningún 5xx) |
+
+Lectura de los resultados:
+
+- **Los 429 no son una falla.** El `ThrottlerGuard` (Sesión 20) admite 20
+  solicitudes por minuto, por cliente y por ruta: 15 + 5 = 20 respuestas 200 y
+  después 429. Antes de subir la carga se investigó la causa: era el límite,
+  no la base de datos. Para medir más volumen de `/v1/courses` habría que
+  hacerlo en un entorno autorizado y con el límite configurado a propósito, no
+  quitándolo.
+- **No se compara una ruta pública con una protegida.** La única GET protegida
+  (`/v1/auth/me`) no consulta la base y `/v1/courses` sí, así que las
+  condiciones no son equivalentes.
+- **Esto no certifica capacidad.** Es un portátil, con un solo cliente en la
+  misma máquina, registros en consola y una tabla casi vacía. Los números
+  sirven para comparar cambios en este mismo entorno, no para prometer
+  rendimiento en producción.
+
+Cada ejecución guarda el entorno y los resultados en `load-results/` (ignorado
+por git).
+
+### Extensión: notificación WebSocket `course.created`
+
+**Caso de uso mínimo:** cuando un `admin` o `teacher` crea un curso con
+`POST /v1/courses`, todas las personas conectadas con un JWT válido reciben el
+aviso al instante, sin consultar la API cada cierto tiempo.
+
+| Aspecto | Decisión |
+| --- | --- |
+| Transporte | socket.io, espacio de nombres `/notifications` (mismo puerto que la API) |
+| Evento | `course.created` → `{ id, title, level, createdByUserId, occurredAt }` (datos ya públicos en `GET /v1/courses`) |
+| Autenticación | JWT en `auth.token` del handshake, nunca en la URL. Firma, expiración y payload se verifican igual que en HTTP. Sin token válido, `connect_error: Unauthorized` |
+| Expiración | Al vencer el token, el servidor envía `session.expired` y cierra la conexión |
+| Dirección | Solo servidor → cliente: no hay `@SubscribeMessage` y el tamaño máximo de mensaje es 1 KB |
+| CORS | Los mismos `CORS_ORIGINS` que la API REST |
+| Arquitectura | `CoursesService` depende del puerto `COURSE_EVENTS` ([course-events.publisher.ts](src/courses/application/ports/course-events.publisher.ts)). El gateway ([course-events.gateway.ts](src/notifications/course-events.gateway.ts)) es su adaptador |
+| Fallos | El aviso se envía después de guardar. Si falla, el curso ya existe y la respuesta REST no cambia |
+
+Comprobar la extensión (dos terminales, con la API en marcha):
+
+```bash
+# 1) Obtener un token: POST /v1/auth/login (Postman, Swagger o curl) y copiar accessToken.
+# 2) Escuchar notificaciones:
+TOKEN=<accessToken> npm run ws:listen
+# 3) En otra terminal o en Postman, crear un curso con un token de admin o teacher:
+curl -X POST http://localhost:3000/v1/courses \
+  -H "Authorization: Bearer <token-admin-o-teacher>" -H "Content-Type: application/json" \
+  -d '{"title":"WebSocket en tiempo real","level":"intermediate"}'
+```
+
+La terminal del paso 2 muestra `course.created` con el curso. Con
+`TOKEN=malo npm run ws:listen` aparece `Conexión rechazada: Unauthorized`.
+
+**Pruebas:**
+
+- [`socket-auth.spec.ts`](src/notifications/socket-auth.spec.ts): token
+  ausente, malformado, firmado con otro secreto, expirado o con rol inválido.
+- [`courses.service.spec.ts`](src/courses/courses.service.spec.ts): publica
+  después de guardar, no publica si guardar falla y una falla del aviso no
+  rompe la creación.
+- [`notifications.e2e-spec.ts`](test/notifications.e2e-spec.ts): un cliente
+  socket.io real se rechaza sin token, recibe el evento cuando un `teacher`
+  crea un curso y no recibe nada si la creación se rechaza con 403.
+
+**Límites:**
+
+- Las conexiones WebSocket no pasan por el `ThrottlerGuard` HTTP.
+- Con varias instancias de la API, cada una solo avisa a sus propios clientes;
+  haría falta un adaptador compartido, como Redis.
+- El aviso no se guarda: quien no esté conectado no lo recibe.
+- La REST API sigue siendo la única forma de crear o modificar cursos.
+
+## Revisión integral y refactorización final (Sesión 31)
+
+### Lista de revisión con evidencia
+
+Estado de partida (30/11/2026, rama `sesion-30-carga`): `npm run lint` sin
+avisos, 140 pruebas unitarias y 42 e2e en verde, y `npm run build` correcto.
+
+| Área | Pregunta verificable | Evidencia | Resultado |
+| --- | --- | --- | --- |
+| Arquitectura | ¿La regla de negocio depende de un contrato y no de HTTP o TypeORM? | `UpdateCourseUseCase` → puerto `COURSE_REPOSITORY`; `CoursesService` → puerto `COURSE_EVENTS` | Sí, en cursos. Estudiantes y matrículas usan TypeORM directamente en el servicio |
+| Seguridad | ¿Las rutas protegidas verifican identidad, rol y propiedad? | Cursos: JWT + rol + propiedad. `DELETE /v1/students/:id` y `DELETE /v1/enrollments/:id` sin ningún guard | **No** (riesgo R1) |
+| Calidad | ¿Pruebas unitarias y e2e cubren el flujo principal y un rechazo? | `courses.e2e-spec.ts`, `courses.controller.auth.spec.ts` | Sí en cursos; ningún rechazo 401/403 en estudiantes ni matrículas |
+| Contrato | ¿OpenAPI coincide con rutas, DTO y errores? | `openapi.e2e-spec.ts` | Sí en cursos y auth. Estudiantes y matrículas aparecen sin errores documentados |
+| Operación | ¿Se construye y configura sin secretos en el repositorio? | `git ls-files` solo trae `.env.example`, `.env.docker.example` y `.env.test` (secreto ficticio) | Sí. `tsconfig.build.tsbuildinfo` sigue versionado (ruido, no secreto) |
+
+### Riesgos registrados
+
+| ID | Riesgo | Impacto | Esfuerzo | Decisión |
+| --- | --- | --- | --- | --- |
+| R1 | `DELETE /v1/students/:id` y `DELETE /v1/enrollments/:id` son públicos: cualquiera, sin cuenta, borra datos de forma irreversible | Alto | Bajo | **Se corrige en esta sesión** |
+| R2 | Escrituras de estudiantes y matrículas (`POST`/`PATCH`) también son públicas, y `Student` no está ligado a `User`, así que no se puede comprobar la propiedad | Alto | Alto (modelo y migración) | Fuera de alcance |
+| R3 | El guion de demostración en PowerShell no usa `/v1` ni token, así que ya no funciona desde la Sesión 19 | Medio | Bajo | Se sustituye por el guion de abajo |
+
+### Corrección aplicada (R1)
+
+Las dos rutas siguen el mismo criterio que `DELETE /v1/courses/:id`:
+`JwtAuthGuard` (identidad → `401`) y luego `RolesGuard` con `@Roles(admin)`
+(rol → `403`). El servicio no se ejecuta si se rechaza la solicitud, y el
+contrato de éxito no cambia (`204`).
+
+| Acción | Sin token | `student` | `teacher` | `admin` |
+| --- | --- | --- | --- | --- |
+| `DELETE /v1/students/:id` | 401 | 403 | 403 | 204 |
+| `DELETE /v1/enrollments/:id` | 401 | 403 | 403 | 204 |
+
+| Archivo | Cambio |
+| --- | --- |
+| `src/students/students.controller.ts`, `src/enrollments/enrollments.controller.ts` | Guards, rol y decoradores OpenAPI (candado, 401, 403, 404) |
+| `src/students/students.module.ts`, `src/enrollments/enrollments.module.ts` | Importan `AuthModule` |
+| `test/destructive-routes.e2e-spec.ts` (nuevo) | 401 sin token, 403 a `student` y `teacher` (el recurso sigue existiendo) y 204 de `admin` |
+| `test/openapi.e2e-spec.ts` | Las dos rutas figuran como protegidas y su 401 real coincide con el documentado |
+| `src/*/…controller.spec.ts` | Fijan `[JwtAuthGuard, RolesGuard]` y el rol `admin` en `remove` |
+| `test/app.e2e-spec.ts` | El flujo completo borra con el token `admin` |
+
+Comprobación: lint limpio, **142** pruebas unitarias y **51** e2e en verde
+(antes 140 y 42), y build correcto.
+
+### Guion de demostración actualizado
+
+Con la API en marcha (`npm run start:dev`; aquí, puerto 3001). Las cuentas
+`admin@example.com` y `docente@example.com` existen y tienen su rol asignado,
+como en la Sesión 19.
+
+```bash
+API=http://localhost:3001/v1
+login() { curl -s -X POST $API/auth/login -H 'Content-Type: application/json' \
+  -d "{\"email\":\"$1\",\"password\":\"$2\"}" | node -pe 'JSON.parse(require("fs").readFileSync(0)).accessToken'; }
+ADMIN=$(login admin@example.com '<contraseña-admin>')
+DOCENTE=$(login docente@example.com '<contraseña-docente>')
+
+COURSE=$(curl -s -X POST $API/courses -H "Authorization: Bearer $DOCENTE" -H 'Content-Type: application/json' \
+  -d '{"title":"Demo Sesión 31","level":"beginner"}' | node -pe 'JSON.parse(require("fs").readFileSync(0)).id')
+STUDENT=$(curl -s -X POST $API/students -H 'Content-Type: application/json' \
+  -d "{\"name\":\"Ana Demo\",\"email\":\"ana.demo.$RANDOM@example.edu\",\"age\":20,\"career\":\"Software\",\"semester\":4}" \
+  | node -pe 'JSON.parse(require("fs").readFileSync(0)).id')
+ENROLLMENT=$(curl -s -X POST $API/enrollments -H 'Content-Type: application/json' \
+  -d "{\"studentId\":$STUDENT,\"courseId\":$COURSE}" | node -pe 'JSON.parse(require("fs").readFileSync(0)).id')
+
+curl -i -X DELETE $API/enrollments/$ENROLLMENT                                # 401: sin token
+curl -i -X DELETE $API/enrollments/$ENROLLMENT -H "Authorization: Bearer $DOCENTE"  # 403: no es admin
+curl -i -X DELETE $API/enrollments/$ENROLLMENT -H "Authorization: Bearer $ADMIN"    # 204
+curl -i -X DELETE $API/students/$STUDENT     -H "Authorization: Bearer $ADMIN"    # 204
+```
+
+### Fuera de alcance (explícito)
+
+- **R2:** proteger `POST`/`PATCH` de estudiantes y matrículas y comprobar la
+  propiedad. Requiere relacionar `Student` con `User` y una migración. No se
+  rehace el modelo a pocos días de la defensa.
+- Mover estudiantes y matrículas a casos de uso y puertos como en cursos.
+- Migraciones de producción (ver Sesión 29) y sacar `tsconfig.build.tsbuildinfo`
+  del control de versiones.
+- El guion PowerShell de [Demostración reproducible](#demostración-reproducible)
+  se conserva como histórico; el guion válido es el de esta sección.
+
+## Demostración y defensa técnica (Sesión 32)
+
+### Preparación (sin improvisar datos ni compartir secretos)
+
+| Necesidad | Cómo se cubre |
+| --- | --- |
+| Cuentas de práctica | `npm run demo` registra `admin.demo`, `docente.demo`, `otro.docente.demo` y `estudiante.demo` (`@example.edu`) con una contraseña de práctica y les asigna su rol en la base **local** |
+| Datos mínimos | El propio script crea un curso, un estudiante y una matrícula, y al terminar los borra |
+| Sin secretos personales | Solo lee el `.env` local de quien ejecuta; no hay contraseñas reales en el repositorio ni en la salida (nunca imprime tokens) |
+| Sin conexión externa | Solo se ejecuta contra `localhost`. Si `NODE_ENV=production`, se niega a correr |
+| Plan alterno | Cada ejecución guarda la salida en `demo-results/demo-<fecha>.md` (ignorado por git) |
+
+```bash
+npm run start:dev                 # terminal 1
+npm run demo                      # terminal 2 · ejecución completa
+DEMO_PAUSE=1 npm run demo         # en vivo: avanza un bloque cada vez que pulsas Enter
+```
+
+> El login admite 5 intentos por minuto y el script inicia 4 sesiones: entre dos
+> ejecuciones seguidas espera un minuto (si no, verás un `429`).
+
+### Guion (≈ 10 minutos)
+
+| # | Bloque | Qué se muestra en vivo | Evidencia |
+| --- | --- | --- | --- |
+| 1 | Problema, alcance y actores | Gestión de cursos, estudiantes y matrículas. Actores: `admin` (gestiona todo y borra), `teacher` (crea y edita sus cursos), `student` (consulta) y la persona anónima (rutas públicas de lectura) | Tabla de [Endpoints](#endpoints) |
+| 2 | Arquitectura | `PATCH /v1/courses/:id` → `CoursesController` (solo HTTP) → `UpdateCourseUseCase` (regla de propiedad) → puerto `COURSE_REPOSITORY` → `TypeOrmCourseRepository` → PostgreSQL | `npm run demo`, bloque 2; [Sesión 22](#casos-de-uso-repositorios-y-adaptadores-sesión-22) |
+| 3 | Seguridad | 401 sin token o con token alterado; 403 por rol (student crea curso) y por propiedad (otro docente edita); 400 de DTO y 404, todos con la forma de error uniforme | `npm run demo`, bloque 3 |
+| 4 | Calidad | Una prueba unitaria (`npm test -- update-course`), una e2e (`npm run test:e2e -- destructive-routes`) y el flujo de GitHub Actions en verde | Pestaña *Actions* del repositorio |
+| 5 | Contrato y operación | `/docs` (candado, errores documentados) y `openapi.e2e-spec.ts`; `.env.example` + validación Joi; `docker compose … up` y `/health` | `openapi.e2e-spec.ts`, [Sesión 29](#docker-y-preparación-de-producción-sesión-29) |
+| 6 | Extensión, límite y mejora | Aviso `course.created` por WebSocket (el bloque 2 lo comprueba). Límite: estudiantes y matrículas no tienen propiedad (R2). Siguiente mejora: ligar `Student` a `User` con una migración | [Sesión 30](#carga-básica-y-extensión-websocket-sesión-30), [Sesión 31](#fuera-de-alcance-explícito) |
+
+Salida de referencia (30/11/2026, API local en el puerto 3001): **17 de 17 pasos**
+coinciden con lo esperado, incluido el aviso WebSocket.
+
+### Plan alterno (contingencia)
+
+| Falla | Respuesta |
+| --- | --- |
+| PostgreSQL no arranca | Mostrar el último `demo-results/demo-*.md` y explicar que `/health` respondería `503`. Después, intentar `docker compose --env-file .env.docker up -d` |
+| `429` en el login | Esperar 60 s: es el límite de la Sesión 20 funcionando, no un error |
+| Sin red | Nada depende de Internet: API, base y pruebas son locales. Solo la pestaña de GitHub Actions necesita conexión; en ese caso, usar la captura del flujo en verde |
+| Token vencido durante la demo | Volver a ejecutar `npm run demo`, que inicia sesión de nuevo (los tokens duran 15 min) |
+
+La salida registrada explica una contingencia; no reemplaza mostrar el sistema
+funcionando.
+
+### Preguntas de defensa
+
+**¿Por qué esta regla vive en un caso de uso y no en el controlador?**
+"Un `teacher` solo edita sus cursos" es una regla de negocio, no de HTTP. En
+`UpdateCourseUseCase` depende solo del puerto `CourseRepository`, así que se
+prueba sin servidor ni base (`update-course.use-case.mock.spec.ts`) y serviría
+igual desde otra entrada (cola, CLI). El controlador solo traduce HTTP: guards,
+pipes y DTO.
+
+**¿Qué diferencia hay entre 401 y 403 en el flujo mostrado?**
+`401` significa que no sabemos quién eres: falta el token, está alterado o
+expiró (`JwtAuthGuard`). `403` significa que sabemos quién eres pero no puedes
+hacerlo, por rol (`RolesGuard`, `"Forbidden resource"`) o por propiedad (caso de
+uso, `"You cannot modify this course"`). El orden importa: primero identidad,
+luego permiso.
+
+**¿Qué prueba detectaría una regresión importante?**
+Si alguien quita un guard, fallan `courses.controller.auth.spec.ts` (unitaria),
+`courses.e2e-spec.ts` y `destructive-routes.e2e-spec.ts` (e2e). Si se rompe la
+regla de propiedad, falla `update-course.use-case.mock.spec.ts`. Si cambia una
+ruta sin cambiar la documentación, falla `openapi.e2e-spec.ts`. GitHub Actions
+las ejecuta en cada Pull Request.
+
+**¿Cómo inicia otra persona la aplicación sin recibir secretos?**
+Copia `.env.example` en `.env` y pone sus propios valores, por ejemplo
+`JWT_SECRET` (`openssl rand -base64 48`). Joi detiene la API si falta una
+variable obligatoria o si un valor no es válido, y nombra la variable. Con Docker:
+`.env.docker.example` → `.env.docker` y `docker compose --env-file .env.docker up --build`.
+Ningún secreto real está en el repositorio, la imagen ni los logs.
+
+**¿Cuál es el límite técnico conocido y cómo lo abordarías después?**
+1) Estudiantes y matrículas no tienen propietario (R2): `POST`/`PATCH` siguen
+públicos. Lo abordaría añadiendo `Student.userId` (relación con `User`), una
+migración revisada, protección con guards y la regla de propiedad en un caso de
+uso, como en cursos. 2) Producción no crea tablas porque `synchronize` está
+desactivado y faltan migraciones. 3) El rate limit y el WebSocket viven en
+memoria: con varias instancias harían falta Redis y un adaptador compartido.
+
 ## Persistencia, reglas y respuestas
 
 El listado de cursos responde `{ items, meta }`. `page` inicia en `1`,
@@ -395,6 +720,9 @@ La aplicación activa un `ValidationPipe` global con `whitelist`,
 rutas de matrículas como enteros positivos.
 
 ## Demostración reproducible
+
+> **Histórico (anterior a `/v1` y JWT).** El guion vigente está en
+> [Guion de demostración actualizado](#guion-de-demostración-actualizado).
 
 Con PostgreSQL y la API locales en ejecución, crea un curso y un estudiante
 (cambia el correo si repites la demostración):
