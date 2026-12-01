@@ -60,3 +60,6 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 
 # Sesión 30: resultados locales de la carga básica
 load-results/
+
+# Sesión 32: salida registrada de la demostración (plan alterno)
+demo-results/

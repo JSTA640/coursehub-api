@@ -104,6 +104,8 @@ describe('OpenAPI vs API real (e2e)', () => {
     ['patch', '/v1/courses/{id}', '/v1/courses/1'],
     ['delete', '/v1/courses/{id}', '/v1/courses/1'],
     ['get', '/v1/auth/me', '/v1/auth/me'],
+    ['delete', '/v1/students/{id}', '/v1/students/1'],
+    ['delete', '/v1/enrollments/{id}', '/v1/enrollments/1'],
   ])('%s %s requires Bearer and answers 401 without it', async (method, path, url) => {
     const op = operation(doc, path, method);
     expect(op.security).toEqual([{ [BEARER_AUTH]: [] }]);

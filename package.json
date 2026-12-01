@@ -21,7 +21,8 @@
     "test:debug": "node --experimental-vm-modules --inspect-brk ./node_modules/jest/bin/jest.js --runInBand",
     "test:e2e": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config ./test/jest-e2e.json --runInBand",
     "load:test": "node --env-file-if-exists=.env scripts/load-test.mjs",
-    "ws:listen": "node --env-file-if-exists=.env scripts/ws-listen.mjs"
+    "ws:listen": "node --env-file-if-exists=.env scripts/ws-listen.mjs",
+    "demo": "node --env-file-if-exists=.env scripts/demo.mjs"
   },
   "dependencies": {
     "@nestjs/common": "^12.0.1",

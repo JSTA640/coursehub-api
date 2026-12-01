@@ -378,6 +378,7 @@ describe('AppController (e2e)', () => {
 
     await request(server)
       .delete(`/v1/students/${studentId}`)
+      .set(auth)
       .expect(400);
 
     await app!.close();
@@ -406,6 +407,7 @@ describe('AppController (e2e)', () => {
 
     await request(app.getHttpServer())
       .delete(`/v1/enrollments/${enrollmentId}`)
+      .set(auth)
       .expect(204);
     enrollmentId = undefined;
 
@@ -421,14 +423,17 @@ describe('AppController (e2e)', () => {
       .expect(200);
     await request(app.getHttpServer())
       .delete(`/v1/students/${studentId}`)
+      .set(auth)
       .expect(204);
     studentId = undefined;
     await request(app.getHttpServer())
       .delete(`/v1/enrollments/${otherEnrollmentId}`)
+      .set(auth)
       .expect(204);
     otherEnrollmentId = undefined;
     await request(app.getHttpServer())
       .delete(`/v1/students/${otherStudentId}`)
+      .set(auth)
       .expect(204);
     otherStudentId = undefined;
 
